@@ -161,8 +161,9 @@ Module map
 | [47](47-github-storage.md) | `core/github.js` | a storage over GitHub: the tree of a branch, blobs, one commit | new |
 | [48](48-requests.md) | `core/requests.js` | the requests of the forms, carried out | the archive template's `osheaf_issue.py` |
 | [49](49-manager.md) | `web/manager.js`, `tools/bundle.js` | the Manager's core: keys unlocked by a passkey, direct writes, the bundle | new |
+| [51](51-wordpress-storage.md) | `core/wordpress.js` | a storage over a WordPress site, through the routes of the OpenSheaf plugin | new |
 | [40](40-cli.md) | `cli/*.js` | the command line | opensheaf-py 60 |
-| [70](70-tests.md)–[76](76-tests-github.md) | `tests/*.test.js` | the tests | |
+| [70](70-tests.md)–[78](78-tests-wordpress.md) | `tests/*.test.js` | the tests | |
 
 The chapters 05 to 17 are the Explorer's, copied with their reasoning;
 where they speak of "the explorer", they speak of the reader of archives

@@ -9,6 +9,8 @@ import path from 'node:path';
 import os from 'node:os';
 import process from 'node:process';
 import { fakeGitHub } from './fake-github.js';
+import { fakeWordPress } from './fake-wordpress.js';
+import { WordPress, WordPressStorage } from '../core/wordpress.js';
 import { GitHub, GitHubStorage, CommitConflict, RateLimited, oneCommit, gitBlobSha } from '../core/github.js';
 import { MemoryStorage, StorageError, storageFetch } from '../core/storage.js';
 import { PAGING } from '../core/discovery.js';
@@ -319,7 +321,7 @@ const REFUSED = [
                'Notice it replaces (optional)': 'the first' }, {}],
 ];
 
-test('the same requests carried out on a disk and on GitHub give the same files', async () => {
+test('the same requests carried out on a disk, on GitHub and on WordPress give the same files', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'osheaf-github-'));
   try {
     const env = requestEnvironment();
@@ -343,6 +345,8 @@ test('the same requests carried out on a disk and on GitHub give the same files'
       files[p] = bytes;
     }
     g.create(REPO, files);
+    const w = fakeWordPress(files, { maxPiece: 4096 });
+    const wordpress = new WordPress({ api: w.api, login: 'manager', password: w.password, fetch: w.fetch });
     let seed = 10;
     for (const [operation, fields, attached] of REQUESTS) {
       seed++;
@@ -353,12 +357,21 @@ test('the same requests carried out on a disk and on GitHub give the same files'
         if (r.ok) await s.commit(r.commitMessage);
         return r;
       });
+      const c = await withRandomness(seed, async () => {
+        const s = await WordPressStorage.open(wordpress);
+        const r = await carryOut(s, env, operation, fields, attached, { schemas, digests: false });
+        if (r.ok) await s.commit(r.commitMessage);
+        return r;
+      });
       assert.ok(a.ok, `${operation}: ${a.message}`);
       assert.deepEqual(b, a, operation);
+      assert.deepEqual(c, a, `${operation} on WordPress`);
       const onDisk = await diskFiles(path.join(root, 'archive'));
       const onGitHub = g.files(REPO);
       assert.deepEqual([...onGitHub.keys()].sort(), [...onDisk.keys()].sort(), operation);
       for (const [p, bytes] of onDisk) assert.deepEqual(onGitHub.get(p), bytes, `${operation}: ${p}`);
+      assert.deepEqual([...w.files.keys()].sort(), [...onDisk.keys()].sort(), `${operation} on WordPress`);
+      for (const [p, bytes] of onDisk) assert.deepEqual(w.files.get(p), bytes, `${operation} on WordPress: ${p}`);
       assert.equal(g.objects.get(g.head(REPO)).message, a.commitMessage);
     }
     const yaml = text(g.files(REPO).get('collections/issue-1.yaml'));

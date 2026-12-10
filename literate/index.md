@@ -159,29 +159,34 @@ The Manager
     script, which carries out the forms, in JavaScript.
 43. [The Manager's core](49-manager.md): the keys a passkey unlocks,
     kept unexportable, a request written directly, the bundle.
+44. [A storage over WordPress](51-wordpress-storage.md): an archive on a
+    WordPress site through the routes of its plugin, files checked by
+    their SHA-256, every command one operation in the order of writing.
 
 The command line
 ----------------
 
-44. [The command line](40-cli.md): a folder on a disk, the keys of this
+45. [The command line](40-cli.md): a folder on a disk, the keys of this
     device (files, the macOS keychain), the clipboard, the listener of
     the passkey hand-off, the tokens of Zenodo, the commands.
 
 The tests
 ---------
 
-45. [The tests](70-tests.md): storages, files, key files, an archive in
+46. [The tests](70-tests.md): storages, files, key files, an archive in
     memory, owners, wallets and passkeys.
-46. [The tests of names, keys and signatures](71-tests-identity.md),
+47. [The tests of names, keys and signatures](71-tests-identity.md),
     against appendix C and the edge cases of Ed25519.
-47. [The tests of parity with opensheaf-py](72-tests-parity.md).
-48. [The tests across archives](74-tests-across.md): resolution, mirrors,
+48. [The tests of parity with opensheaf-py](72-tests-parity.md).
+49. [The tests across archives](74-tests-across.md): resolution, mirrors,
     branches, drafts and takedowns, by both programs.
-49. [The tests of the services](75-tests-services.md): arXiv and Zenodo,
+50. [The tests of the services](75-tests-services.md): arXiv and Zenodo,
     against doubles, by both programs.
-50. [The tests of GitHub and the requests](76-tests-github.md): the
+51. [The tests of GitHub and the requests](76-tests-github.md): the
     storage against a double of GitHub, the same requests on a disk and
     on GitHub, by the template's script and by this program, and the
     Manager's core.
-51. [The tests of the OCFL validator](77-tests-ocfl.md): the fixtures of
+52. [The tests of the OCFL validator](77-tests-ocfl.md): the fixtures of
     the OCFL editors, storage roots, and ocfl-py on the same files.
+53. [The tests of WordPress](78-tests-wordpress.md): the storage
+    against a double of the plugin, the order of writing, conflicts.

@@ -40,7 +40,8 @@ To make a change:
    opensheaf-py's `osheaf` on the `PATH`, or `OSHEAF_PY=/path/to/osheaf`;
    without it they are skipped. Under Node: `npm ci && node --test
    tests/core.test.js tests/identity.test.js tests/owners.test.js
-   tests/services.test.js tests/github.test.js`. The test of the requests
+   tests/services.test.js tests/github.test.js tests/ocfl.test.js
+   tests/wordpress.test.js`. The test of the requests
    against the archive template's script needs that script
    (`OSHEAF_ISSUE=.../archive-template/.github/scripts/osheaf_issue.py`,
    or the template's clone next to this one).

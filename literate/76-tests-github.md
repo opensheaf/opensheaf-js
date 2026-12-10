@@ -13,9 +13,10 @@ The tests of chapters [47](47-github-storage.md) and
 - one commit per command, nothing committed when nothing changed, the
   conflict of two pages and the command run again, trees too large for
   one answer, the mirror and its check, prefetching;
-- **the same requests on a disk and on GitHub**: one archive, copied into
-  a folder and into the double's repository, the same requests carried
-  out on both (new papers and new versions, sources in a zip, notices,
+- **the same requests on a disk, on GitHub and on WordPress**: one
+  archive, copied into a folder, into the double's repository and into a
+  double of the WordPress plugin (chapter [78](78-tests-wordpress.md)), the
+  same requests carried out on all three (new papers and new versions, sources in a zip, notices,
   licences, a withdrawal, collections and their members); the folder and the
   repository's head then hold the same files, byte for byte;
 - **the same requests by the template's script and by this program**: the
@@ -50,6 +51,8 @@ The tests of chapters [47](47-github-storage.md) and
     import os from 'node:os';
     import process from 'node:process';
     import { fakeGitHub } from './fake-github.js';
+    import { fakeWordPress } from './fake-wordpress.js';
+    import { WordPress, WordPressStorage } from '../core/wordpress.js';
     import { GitHub, GitHubStorage, CommitConflict, RateLimited, oneCommit, gitBlobSha } from '../core/github.js';
     import { MemoryStorage, StorageError, storageFetch } from '../core/storage.js';
     import { PAGING } from '../core/discovery.js';
@@ -743,7 +746,7 @@ and the head of the repository hold the same files after each.
                    'Notice it replaces (optional)': 'the first' }, {}],
     ];
 
-    test('the same requests carried out on a disk and on GitHub give the same files', async () => {
+    test('the same requests carried out on a disk, on GitHub and on WordPress give the same files', async () => {
       const root = await mkdtemp(path.join(os.tmpdir(), 'osheaf-github-'));
       try {
         const env = requestEnvironment();
@@ -767,6 +770,8 @@ and the head of the repository hold the same files after each.
           files[p] = bytes;
         }
         g.create(REPO, files);
+        const w = fakeWordPress(files, { maxPiece: 4096 });
+        const wordpress = new WordPress({ api: w.api, login: 'manager', password: w.password, fetch: w.fetch });
         let seed = 10;
         for (const [operation, fields, attached] of REQUESTS) {
           seed++;
@@ -777,12 +782,21 @@ and the head of the repository hold the same files after each.
             if (r.ok) await s.commit(r.commitMessage);
             return r;
           });
+          const c = await withRandomness(seed, async () => {
+            const s = await WordPressStorage.open(wordpress);
+            const r = await carryOut(s, env, operation, fields, attached, { schemas, digests: false });
+            if (r.ok) await s.commit(r.commitMessage);
+            return r;
+          });
           assert.ok(a.ok, `${operation}: ${a.message}`);
           assert.deepEqual(b, a, operation);
+          assert.deepEqual(c, a, `${operation} on WordPress`);
           const onDisk = await diskFiles(path.join(root, 'archive'));
           const onGitHub = g.files(REPO);
           assert.deepEqual([...onGitHub.keys()].sort(), [...onDisk.keys()].sort(), operation);
           for (const [p, bytes] of onDisk) assert.deepEqual(onGitHub.get(p), bytes, `${operation}: ${p}`);
+          assert.deepEqual([...w.files.keys()].sort(), [...onDisk.keys()].sort(), `${operation} on WordPress`);
+          for (const [p, bytes] of onDisk) assert.deepEqual(w.files.get(p), bytes, `${operation} on WordPress: ${p}`);
           assert.equal(g.objects.get(g.head(REPO)).message, a.commitMessage);
         }
         const yaml = text(g.files(REPO).get('collections/issue-1.yaml'));

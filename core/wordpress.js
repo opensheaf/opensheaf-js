@@ -2,6 +2,7 @@
 import { base64 } from './keys.js';
 import { hex, sha256, utf8 } from './crypto.js';
 import { checkPath, compareText, parentOf, StorageError } from './storage.js';
+import { inTurn } from './github.js';
 
 export class WordPressError extends Error {
   constructor(message, status = 0, code = null) {
@@ -246,6 +247,22 @@ export class WordPressStorage {
     }
     this.cache.set(digest, bytes);
     return bytes;
+  }
+
+  async prefetch({ maxSize = 1 << 20, skip = () => false, concurrency = 6 } = {}) {
+    const todo = new Map();
+    for (const [path, e] of this.base) {
+      if (this.cache.has(e.sha256) || todo.has(e.sha256) || e.size > maxSize || skip(path, e.size)) continue;
+      todo.set(e.sha256, path);
+    }
+    await inTurn([...todo], async ([digest, path]) => {
+      try {
+        await this.blob(digest, path);
+      } catch {
+        // read again, or reported, when the command needs it
+      }
+    }, concurrency);
+    return todo.size;
   }
 
   async changes() {

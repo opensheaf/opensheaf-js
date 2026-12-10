@@ -39,6 +39,7 @@ was made from.
     import { keyWallet } from '../core/owner.js';
     import { sameBytes, unbase64 } from '../core/crypto.js';
     import { oneCommit } from '../core/github.js';
+    import { oneOperation } from '../core/wordpress.js';
     import { carryOut } from '../core/requests.js';
     import { rotate, loadKeyLog, OwnerError } from '../core/keylogs.js';
     import { objectId, keeperValid } from '../core/names.js';
@@ -51,7 +52,8 @@ was made from.
     import { short, plural, Stop } from '../core/folder.js';
 
     export { GitHub, GitHubStorage, GitHubError, CommitConflict, RateLimited, oneCommit, gitBlobSha, GITHUB_API } from '../core/github.js';
-    export { WordPress, WordPressStorage, WordPressError, OperationConflict, oneOperation, writeOrder } from '../core/wordpress.js';
+    export { WordPress, WordPressStorage, WordPressError, OperationConflict, oneOperation, writeOrder,
+             routeUrl as wordpressRouteUrl } from '../core/wordpress.js';
     export { carryOut, Problem, OPERATIONS, WORKFLOW_ONLY, NEW_PAPER, NEW_VERSION, ownLineOf } from '../core/requests.js';
     export { popupUrl, popupRequest, openPopupAnswer, openPopupAnswers, MAX_POPUP_OWNERS, sameCode, confirmationCode, POPUP, POPUP_ENROLL, POPUP_MESSAGES,
              UNLOCK_ORIGIN, UnlockFailed } from '../core/passkey.js';
@@ -254,11 +256,11 @@ is committed (`recorded` false).
       return null;
     }
 
-    export async function directRecordWallet({ repo, github, env, owner, wallet, mirror = null, cache = new Map(),
+    export async function directRecordWallet({ repo, github, wordpress = null, env, owner, wallet, mirror = null, cache = new Map(),
                                                origin = 'the OpenSheaf manager', attempts = 3 }) {
       const said = [];
       const quiet = { ...env, out: (l) => said.push(l), err: (l) => said.push(l) };
-      const done = await oneCommit(repo, github, async (storage) => {
+      const done = await onePlace({ repo, github, wordpress }, async (storage) => {
         said.length = 0;
         const f = await ArchiveFolder.open(storage, quiet);
         try {
@@ -700,11 +702,11 @@ moved meanwhile, the version is made again on the new head, refused if
 the key log moved. Gives the new version, with the commit.
 
     // in a new current key, made in the page:
-    export async function directRotate({ repo, github, env, schemas, plan, signers, add, next, created = null,
+    export async function directRotate({ repo, github, wordpress = null, env, schemas, plan, signers, add, next, created = null,
                                          mirror = null, cache = new Map(), origin = 'the OpenSheaf manager',
                                          progress = () => {}, attempts = 3 }) {
       created ||= env.now();
-      const done = await oneCommit(repo, github, async (storage) => {
+      const done = await onePlace({ repo, github, wordpress }, async (storage) => {
         progress('carrying out');
         let v;
         try {
@@ -945,6 +947,19 @@ files to match their inventories (`digests: false`): they are git blobs,
 named by their content, and unchanged. The prefetch reads twelve files
 at a time: most come from the mirror, a CDN.
 
+An archive on a WordPress site (`wordpress`, a `WordPress` of chapter
+[51](51-wordpress-storage.md), in place of `repo` and `github`) is
+written the same way, as one operation of its plugin instead of one
+commit, the command run again if the archive changed meanwhile; its
+mirror is the archive's own address, which the plugin gives. The same
+holds for the hint of a wallet and a new current key (above).
+
+    // in a request written directly:
+    export function onePlace({ repo = null, github = null, wordpress = null }, run, { mirror = null, ...rest } = {}) {
+      if (wordpress) return oneOperation(wordpress, run, { mirror: mirror ?? true, ...rest });
+      return oneCommit(repo, github, run, { mirror, ...rest });
+    }
+
 `after(storage)`, given for the setup, changes the storage once the
 request is carried out (the owner's label, above), which is then verified
 again. `progress(phase)` is told `reading`, `carrying out` and `committing`.
@@ -958,10 +973,10 @@ request was refused, and nothing was committed).
         (path.startsWith('ocfl/') && !path.includes('/content/'));
     }
 
-    export async function directWrite({ repo, github, operation, fields, files = {}, env, schemas, assets = null,
+    export async function directWrite({ repo, github, wordpress = null, operation, fields, files = {}, env, schemas, assets = null,
                                         mirror = null, cache = new Map(), origin = 'the OpenSheaf manager',
                                         progress = () => {}, attempts = 3, options = {}, after = null }) {
-      const done = await oneCommit(repo, github, async (storage) => {
+      const done = await onePlace({ repo, github, wordpress }, async (storage) => {
         progress('carrying out');
         const answer = await carryOut(storage, env, operation, fields, files, { origin, schemas, digests: false, ...options });
         if (answer.ok && after) {

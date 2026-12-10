@@ -195,6 +195,11 @@ from the cache the second time. A wrong password is WordPress's refusal.
       s = await WordPressStorage.open(client(w), { cache });
       assert.equal(text(await s.read('a.txt')), 'a');
       assert.deepEqual(s.reads, { cache: 1, mirror: 0, api: 0 });
+      s = await WordPressStorage.open(client(w), { cache: new Map() });
+      w.serve = null;
+      assert.equal(await s.prefetch({ skip: (p) => p === 'opensheaf.json' }), 1);
+      assert.equal(text(await s.read('a.txt')), 'a');
+      assert.deepEqual(s.reads, { cache: 1, mirror: 1, api: 0 });
       await assert.rejects(WordPressStorage.open(client(w, 'wrong')), (e) => e instanceof WordPressError && e.status === 401);
       assert.equal(routeUrl('https://s.example/?rest_route=/opensheaf/v1/', 'file?path=a'), 'https://s.example/?rest_route=/opensheaf/v1/file&path=a');
       assert.equal(routeUrl('https://s.example/wp-json/opensheaf/v1/', 'file?path=a'), 'https://s.example/wp-json/opensheaf/v1/file?path=a');

@@ -18,6 +18,7 @@ like everything in `core/`, it needs only `fetch`, WebCrypto and
     import { base64 } from './keys.js';
     import { hex, sha256, utf8 } from './crypto.js';
     import { checkPath, compareText, parentOf, StorageError } from './storage.js';
+    import { inTurn } from './github.js';
 
     <<the routes of the plugin>>
 
@@ -367,6 +368,29 @@ archive as listed with that digest (`held`).
         }
         this.cache.set(digest, bytes);
         return bytes;
+      }
+
+Prefetch, as the storage over GitHub has it (chapter
+[47](47-github-storage.md)): every file of the archive up to `maxSize`
+bytes that the cache lacks, a few at a time, before the command, which
+reads one file after the other; `skip(path, size)` leaves some out. A file
+that cannot be read now is left to the command.
+
+    // in the storage of a WordPress site:
+      async prefetch({ maxSize = 1 << 20, skip = () => false, concurrency = 6 } = {}) {
+        const todo = new Map();
+        for (const [path, e] of this.base) {
+          if (this.cache.has(e.sha256) || todo.has(e.sha256) || e.size > maxSize || skip(path, e.size)) continue;
+          todo.set(e.sha256, path);
+        }
+        await inTurn([...todo], async ([digest, path]) => {
+          try {
+            await this.blob(digest, path);
+          } catch {
+            // read again, or reported, when the command needs it
+          }
+        }, concurrency);
+        return todo.size;
       }
 
 ### What a command changed

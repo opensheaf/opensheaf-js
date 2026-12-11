@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 
 const SITE = 'https://site.example';
 
-export function fakeWordPress(files = {}, { maxPiece = 1 << 20 } = {}) {
+export function fakeWordPress(files = {}, { maxPiece = 1 << 20, maxPieces = 1000 } = {}) {
   const w = {
     api: `${SITE}/wp-json/opensheaf/v1/`,
     address: `${SITE}/archive/`,
@@ -15,7 +15,13 @@ export function fakeWordPress(files = {}, { maxPiece = 1 << 20 } = {}) {
     headers: {},
     calls: [],
     maxPiece,
+    maxPieces,
     serve: null,
+    applied: new Map(),
+    // Troubles to come, in order: { route, lose } loses the answer of a
+    // request carried out; { route, status } answers it with a proxy's
+    // error, not carried out.
+    trouble: [],
   };
   for (const [p, t] of Object.entries(files)) w.files.set(p, typeof t === 'string' ? new TextEncoder().encode(t) : t);
   const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -28,6 +34,9 @@ export function fakeWordPress(files = {}, { maxPiece = 1 << 20 } = {}) {
   };
 
   function apply(op) {
+    if (w.applied.has(op.id)) {
+      return json(409, { code: 'opensheaf_applied', message: 'applied already', data: { status: 409, revision: w.applied.get(op.id) } });
+    }
     if (op.base !== w.revision) return fail(409, 'opensheaf_conflict', 'the archive has changed');
     const staged = w.staged.get(op.id) || new Map();
     const paths = op.write.map((f) => f.path);
@@ -50,6 +59,7 @@ export function fakeWordPress(files = {}, { maxPiece = 1 << 20 } = {}) {
     Object.assign(w.headers, op.headers || {});
     w.staged.delete(op.id);
     w.revision++;
+    w.applied.set(op.id, w.revision);
     return json(200, { revision: w.revision, written: paths.length, removed: op.remove.length });
   }
 
@@ -67,9 +77,20 @@ export function fakeWordPress(files = {}, { maxPiece = 1 << 20 } = {}) {
     const auth = init.headers?.Authorization;
     if (auth !== 'Basic ' + Buffer.from(`manager:${w.password}`).toString('base64')) return fail(401, 'rest_not_logged_in', 'not logged in');
     const body = init.body ? JSON.parse(init.body) : null;
+    const t = w.trouble[0];
+    if (t && t.route === route) {
+      w.trouble.shift();
+      if (t.status) return fail(t.status, 'proxy', 'a proxy cut the request');
+      await answer(method, route, u, body);
+      throw new TypeError('the answer was lost on the way');
+    }
+    return answer(method, route, u, body);
+  };
+
+  async function answer(method, route, u, body) {
     if (method === 'GET' && route === 'archive') {
       const list = [...w.files.keys()].sort().map((path) => ({ path, size: w.files.get(path).length, sha256: sha(w.files.get(path)) }));
-      return json(200, { revision: w.revision, base: w.address, storageRoot: 'ocfl', maxPiece: w.maxPiece, files: list });
+      return json(200, { revision: w.revision, base: w.address, storageRoot: 'ocfl', maxPiece: w.maxPiece, maxPieces: w.maxPieces, files: list });
     }
     if (method === 'GET' && route === 'file') {
       const p = u.searchParams.get('path');
@@ -90,6 +111,7 @@ export function fakeWordPress(files = {}, { maxPiece = 1 << 20 } = {}) {
         staged.set(piece.path, all);
       }
       if (size > w.maxPiece) return fail(413, 'too_large', 'a request larger than the site takes');
+      if (body.pieces.length > w.maxPieces) return fail(413, 'opensheaf_too_large', 'too many pieces in one request');
       return json(200, { sizes: {} });
     }
     if (method === 'DELETE' && route.startsWith('upload/')) {
@@ -98,6 +120,6 @@ export function fakeWordPress(files = {}, { maxPiece = 1 << 20 } = {}) {
     }
     if (method === 'POST' && route === 'apply') return apply(body);
     return fail(404, 'rest_no_route', `no route ${method} ${route}`);
-  };
+  }
   return w;
 }

@@ -162,3 +162,35 @@ test('an archive changed meanwhile: the operation is refused, and the command ru
   const nothing = await oneOperation(client(w), async () => ({ message: null }));
   assert.equal(nothing.commit, null);
 });
+
+test('many small files: requests of maxPieces pieces at most', async () => {
+  const w = fakeWordPress({ 'opensheaf.json': '{}\n' }, { maxPieces: 10 });
+  const s = await WordPressStorage.open(client(w));
+  for (let k = 0; k < 25; k++) await s.write(`m/${k}`, new Uint8Array(k % 2 ? 1 : 0));
+  const done = await s.commit('many');
+  assert.equal(done.changed, 25);
+  assert.equal(s.uploads, 3);
+  assert.equal(w.files.get('m/24').length, 0);
+});
+
+test('failures on the way: staged files dropped, lost answers asked again', async () => {
+  const w = fakeWordPress({ 'opensheaf.json': '{}\n' });
+  const s = await WordPressStorage.open(client(w));
+  s.waits = [0, 0];
+  await s.write('a.txt', utf8('a'));
+  w.trouble = [{ route: 'upload', status: 500 }];
+  await assert.rejects(s.commit('a'), (e) => e.status === 500);
+  assert.equal(w.staged.size, 0, 'dropped after a failed upload');
+
+  w.trouble = [{ route: 'upload', status: 504 }, { route: 'apply', lose: true }];
+  const done = await s.commit('a');
+  assert.equal(done.revision, 1);
+  assert.equal(w.revision, 1, 'applied once');
+  assert.equal(text(w.files.get('a.txt')), 'a');
+
+  await s.write('b.txt', utf8('b'));
+  w.trouble = [{ route: 'apply', status: 503 }, { route: 'apply', status: 503 }, { route: 'apply', status: 503 }];
+  await assert.rejects(s.commit('b'), (e) => e.status === 503);
+  assert.equal(w.revision, 1);
+  assert.equal(w.staged.size, 0);
+});

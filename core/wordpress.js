@@ -5,10 +5,11 @@ import { checkPath, compareText, parentOf, StorageError } from './storage.js';
 import { inTurn } from './github.js';
 
 export class WordPressError extends Error {
-  constructor(message, status = 0, code = null) {
+  constructor(message, status = 0, code = null, data = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -50,7 +51,7 @@ export class WordPress {
     }
     if (!r.ok) {
       const message = `WordPress ${route}: ${data?.message || text.slice(0, 200) || r.status}`;
-      throw new (data?.code === 'opensheaf_conflict' ? OperationConflict : WordPressError)(message, r.status, data?.code ?? null);
+      throw new (data?.code === 'opensheaf_conflict' ? OperationConflict : WordPressError)(message, r.status, data?.code ?? null, data?.data ?? null);
     }
     return data;
   }
@@ -114,6 +115,7 @@ export class WordPressStorage {
     this.revision = a.revision;
     this.address = a.base ?? null;
     this.maxPiece = Number.isInteger(a.maxPiece) && a.maxPiece > 0 ? a.maxPiece : 1 << 20;
+    this.maxPieces = Number.isInteger(a.maxPieces) && a.maxPieces > 0 ? a.maxPieces : 1000;
     const m = mirror === true ? this.address : mirror;
     this.mirror = m ? (m.endsWith('/') ? m : m + '/') : null;
     this.base = new Map();
@@ -323,15 +325,18 @@ export class WordPressStorage {
     const order = writeOrder(changed.map((e) => e.path), { storageRoot, isObject });
     const byPath = new Map(changed.map((e) => [e.path, e]));
     for (const e of changed) if (!e.bytes) e.bytes = await this.read(e.path);
-    await this.upload(op, order.map((p) => byPath.get(p)));
     const given = { ...(await this.cacheHeaders(order, storageRoot)) };
     for (const [p, h] of Object.entries(headers)) if (byPath.has(p)) given[p] = { ...(given[p] || {}), ...h };
     let done;
     try {
-      done = await this.wordpress.request('POST', 'apply', {
+      await this.upload(op, order.map((p) => byPath.get(p)));
+      done = await this.again(() => this.wordpress.request('POST', 'apply', {
         id: op, base: this.revision,
         write: changed.map((e) => ({ path: e.path, size: e.bytes.length, sha256: e.sha256 })),
         order, remove: removed.map((e) => e.path), headers: given,
+      })).catch((error) => {
+        if (error.code === 'opensheaf_applied' && Number.isInteger(error.data?.revision)) return { revision: error.data.revision };
+        throw error;
       });
     } catch (error) {
       await this.wordpress.request('DELETE', `upload/${op}`).catch(() => null);
@@ -345,11 +350,26 @@ export class WordPressStorage {
     return { revision: done.revision, changed: changed.length, removed: removed.length };
   }
 
+  // A request sent again, twice at most, when its answer never came or a
+  // proxy cut it.
+  async again(send, waits = this.waits ?? [1000, 3000]) {
+    for (let k = 0; ; k++) {
+      try {
+        return await send();
+      } catch (error) {
+        const lost = error instanceof WordPressError && [0, 502, 503, 504].includes(error.status);
+        if (!lost || k >= waits.length) throw error;
+        await new Promise((resolve) => setTimeout(resolve, waits[k]));
+      }
+    }
+  }
+
   async upload(op, entries) {
     let pieces = [], room = this.maxPiece;
     const send = async () => {
       if (!pieces.length) return;
-      await this.wordpress.request('POST', 'upload', { op, pieces });
+      const body = { op, pieces };
+      await this.again(() => this.wordpress.request('POST', 'upload', body));
       this.uploads++;
       pieces = [];
       room = this.maxPiece;
@@ -357,7 +377,7 @@ export class WordPressStorage {
     for (const e of entries) {
       let offset = 0;
       do {
-        if (room <= 0 || (room < this.maxPiece && e.bytes.length - offset > room)) await send();
+        if (room <= 0 || pieces.length >= this.maxPieces || (room < this.maxPiece && e.bytes.length - offset > room)) await send();
         const end = Math.min(e.bytes.length, offset + room);
         pieces.push({ path: e.path, offset, data: base64(e.bytes.subarray(offset, end)) });
         room -= end - offset;

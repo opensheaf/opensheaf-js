@@ -68,14 +68,17 @@ The Manager writes as a user of its own, with an application password
 (WordPress's own way for programs; the plugin accepts the Manager's on
 its routes only), sent as HTTP Basic authentication; `password` may be a
 function, so that a page can keep it elsewhere. A refusal carries
-WordPress's code and message.
+WordPress's code and message, and what else the plugin said (`data`: the
+revision at which an operation was applied, when it is sent again). An
+answer that never came has status 0.
 
     // in the routes of the plugin:
     export class WordPressError extends Error {
-      constructor(message, status = 0, code = null) {
+      constructor(message, status = 0, code = null, data = null) {
         super(message);
         this.status = status;
         this.code = code;
+        this.data = data;
       }
     }
 
@@ -117,7 +120,7 @@ WordPress's code and message.
         }
         if (!r.ok) {
           const message = `WordPress ${route}: ${data?.message || text.slice(0, 200) || r.status}`;
-          throw new (data?.code === 'opensheaf_conflict' ? OperationConflict : WordPressError)(message, r.status, data?.code ?? null);
+          throw new (data?.code === 'opensheaf_conflict' ? OperationConflict : WordPressError)(message, r.status, data?.code ?? null, data?.data ?? null);
         }
         return data;
       }
@@ -216,6 +219,7 @@ gives, `true`), or `null` to read through the routes only.
         this.revision = a.revision;
         this.address = a.base ?? null;
         this.maxPiece = Number.isInteger(a.maxPiece) && a.maxPiece > 0 ? a.maxPiece : 1 << 20;
+        this.maxPieces = Number.isInteger(a.maxPieces) && a.maxPieces > 0 ? a.maxPieces : 1000;
         const m = mirror === true ? this.address : mirror;
         this.mirror = m ? (m.endsWith('/') ? m : m + '/') : null;
         this.base = new Map();
@@ -465,11 +469,19 @@ slash (`ocfl/`, as the schema requires); it is taken here without it, as
 ### The commit
 
 The files changed are uploaded, a few pieces per request, each request at
-most `maxPiece` bytes of files (the plugin says how much the site
-takes), a large file in several pieces; then the operation. A refusal
-because the revision has moved is an `OperationConflict`: the files staged
-for it are dropped, and the command must be run again. Nothing changed,
-nothing is sent: the result is then `null`. The `message` is that of a
+most `maxPiece` bytes of files and `maxPieces` pieces (the plugin says how
+much the site takes), a large file in several pieces; then the operation.
+A refusal because the revision has moved is an `OperationConflict`: the
+files staged for it are dropped, and the command must be run again. Any
+other failure, of an upload or of the operation, drops them too, so that
+they do not stay staged on the site for a day. Nothing changed, nothing is
+sent: the result is then `null`.
+
+A request whose answer never came, or that a proxy cut (502, 503 busy,
+504), is sent again, twice at most: the plugin takes a piece sent again as
+done, and an operation sent again either is applied then or answers that
+it was applied already, with the revision it made, which is its result.
+The person never deposits twice for an answer lost on the way. The `message` is that of a
 commit on GitHub, which a WordPress archive does not keep; it is taken so
 that the same command runs on either storage. `headers` gives the plugin
 further headers for some files (`link`, for Signposting).
@@ -484,15 +496,18 @@ further headers for some files (`link`, for Signposting).
         const order = writeOrder(changed.map((e) => e.path), { storageRoot, isObject });
         const byPath = new Map(changed.map((e) => [e.path, e]));
         for (const e of changed) if (!e.bytes) e.bytes = await this.read(e.path);
-        await this.upload(op, order.map((p) => byPath.get(p)));
         const given = { ...(await this.cacheHeaders(order, storageRoot)) };
         for (const [p, h] of Object.entries(headers)) if (byPath.has(p)) given[p] = { ...(given[p] || {}), ...h };
         let done;
         try {
-          done = await this.wordpress.request('POST', 'apply', {
+          await this.upload(op, order.map((p) => byPath.get(p)));
+          done = await this.again(() => this.wordpress.request('POST', 'apply', {
             id: op, base: this.revision,
             write: changed.map((e) => ({ path: e.path, size: e.bytes.length, sha256: e.sha256 })),
             order, remove: removed.map((e) => e.path), headers: given,
+          })).catch((error) => {
+            if (error.code === 'opensheaf_applied' && Number.isInteger(error.data?.revision)) return { revision: error.data.revision };
+            throw error;
           });
         } catch (error) {
           await this.wordpress.request('DELETE', `upload/${op}`).catch(() => null);
@@ -506,11 +521,26 @@ further headers for some files (`link`, for Signposting).
         return { revision: done.revision, changed: changed.length, removed: removed.length };
       }
 
+      // A request sent again, twice at most, when its answer never came or a
+      // proxy cut it.
+      async again(send, waits = this.waits ?? [1000, 3000]) {
+        for (let k = 0; ; k++) {
+          try {
+            return await send();
+          } catch (error) {
+            const lost = error instanceof WordPressError && [0, 502, 503, 504].includes(error.status);
+            if (!lost || k >= waits.length) throw error;
+            await new Promise((resolve) => setTimeout(resolve, waits[k]));
+          }
+        }
+      }
+
       async upload(op, entries) {
         let pieces = [], room = this.maxPiece;
         const send = async () => {
           if (!pieces.length) return;
-          await this.wordpress.request('POST', 'upload', { op, pieces });
+          const body = { op, pieces };
+          await this.again(() => this.wordpress.request('POST', 'upload', body));
           this.uploads++;
           pieces = [];
           room = this.maxPiece;
@@ -518,7 +548,7 @@ further headers for some files (`link`, for Signposting).
         for (const e of entries) {
           let offset = 0;
           do {
-            if (room <= 0 || (room < this.maxPiece && e.bytes.length - offset > room)) await send();
+            if (room <= 0 || pieces.length >= this.maxPieces || (room < this.maxPiece && e.bytes.length - offset > room)) await send();
             const end = Math.min(e.bytes.length, offset + room);
             pieces.push({ path: e.path, offset, data: base64(e.bytes.subarray(offset, end)) });
             room -= end - offset;
@@ -531,7 +561,9 @@ further headers for some files (`link`, for Signposting).
 
 A file starts a new request when it does not fit in what is left of the
 current one, unless the request is empty: so a small file is never split,
-and a large one is split only into pieces of `maxPiece` bytes.
+and a large one is split only into pieces of `maxPiece` bytes. A request
+also ends at `maxPieces` pieces, which many small files (the markers and
+sidecars of OCFL, some of them empty) reach before any size.
 
 One command, one operation
 --------------------------

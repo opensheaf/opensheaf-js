@@ -420,13 +420,15 @@ The plugin sends long caching headers only for the files a writer marks
 never change (section 4.1), and not those of drafts, which may be
 rewritten (section 10.1). An object is a draft when its root inventory's
 `id` is `sheaf:draft:...`; one whose inventory cannot be read is not
-marked.
+marked. The discovery document writes the storage root with a final
+slash (`ocfl/`, as the schema requires); it is taken here without it, as
+`writeOrder` and the prefixes below expect.
 
     // in the storage of a WordPress site:
       async storageRoot() {
         try {
           const doc = JSON.parse(new TextDecoder().decode(await this.read('opensheaf.json')));
-          return typeof doc?.storageRoot === 'string' ? doc.storageRoot : 'ocfl';
+          return typeof doc?.storageRoot === 'string' ? doc.storageRoot.replace(/\/+$/, '') : 'ocfl';
         } catch {
           return 'ocfl';
         }

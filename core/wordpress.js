@@ -280,7 +280,7 @@ export class WordPressStorage {
   async storageRoot() {
     try {
       const doc = JSON.parse(new TextDecoder().decode(await this.read('opensheaf.json')));
-      return typeof doc?.storageRoot === 'string' ? doc.storageRoot : 'ocfl';
+      return typeof doc?.storageRoot === 'string' ? doc.storageRoot.replace(/\/+$/, '') : 'ocfl';
     } catch {
       return 'ocfl';
     }

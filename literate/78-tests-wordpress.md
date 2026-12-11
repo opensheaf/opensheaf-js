@@ -183,7 +183,7 @@ from the cache the second time. A wrong password is WordPress's refusal.
 
     // in tests of the storage over WordPress:
     test('reads are checked against their digests, whichever way they come', async () => {
-      const w = fakeWordPress({ 'opensheaf.json': '{"storageRoot":"ocfl"}\n', 'a.txt': 'a' });
+      const w = fakeWordPress({ 'opensheaf.json': '{"storageRoot":"ocfl/"}\n', 'a.txt': 'a' });
       const cache = new Map();
       let s = await WordPressStorage.open(client(w), { cache });
       assert.equal(text(await s.read('a.txt')), 'a');
@@ -244,7 +244,7 @@ a file moved is sent again; nothing changed, nothing sent.
     // in tests of the storage over WordPress:
     test('the changes of a command are one operation, in the order of writing', async () => {
       const w = fakeWordPress({
-        'opensheaf.json': '{"storageRoot":"ocfl"}\n', 'old.txt': 'old', 'moved.txt': 'moved',
+        'opensheaf.json': '{"storageRoot":"ocfl/"}\n', 'old.txt': 'old', 'moved.txt': 'moved',
         'ocfl/0=ocfl_1.1': 'ocfl_1.1\n',
         'ocfl/jane/paper/0=ocfl_object_1.1': 'ocfl_object_1.1\n',
         'ocfl/jane/paper/inventory.json': '{"id":"sheaf:paper:jane","head":"v1"}',
@@ -260,7 +260,7 @@ a file moved is sent again; nothing changed, nothing sent.
       await s.write('ocfl/jane/paper/inventory.json', utf8('{"id":"sheaf:paper:jane","head":"v2"}'));
       await s.write('ocfl/jane/paper/extensions/opensheaf-witnesses/v2/signature-k.json', utf8('{}'));
       await s.write('ocfl/draft/d/v2/content/notes.txt', utf8('notes'));
-      await s.write('opensheaf.json', utf8('{"storageRoot":"ocfl","v":2}\n'));
+      await s.write('opensheaf.json', utf8('{"storageRoot":"ocfl/","v":2}\n'));
       await s.write('papers/paper/index.html', utf8('<p>paper</p>'));
       await s.rename('moved.txt', 'here.txt');
       await s.remove('old.txt');
